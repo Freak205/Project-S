@@ -1,0 +1,22 @@
+{
+  "name": "Asphalt Legends",
+  "buttons": {
+    "nitro": "A",
+    "pause": "START",
+    "confirm": "A",
+    "back": "B"
+  },
+  "scaling": {
+    "steering": 1.0,
+    "throttle": 1.0,
+    "brake": 1.0
+  },
+  "control": {
+    "steering_dead_zone_deg": 4.0,
+    "steering_full_scale_deg": 22.0,
+    "steering_smoothing": 0.72,
+    "vertical_dead_zone": 0.018,
+    "vertical_full_scale": 0.075,
+    "pedal_smoothing": 0.68
+  }
+}

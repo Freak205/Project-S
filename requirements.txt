@@ -1,0 +1,3 @@
+# Runtime dependencies. Prefer: python -m pip install -e .
+mediapipe==0.10.35
+vgamepad==0.1.0; platform_system == "Windows"

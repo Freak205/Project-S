@@ -1,0 +1,14 @@
+{
+  "name": "Generic Xbox Racing",
+  "buttons": {
+    "nitro": "A",
+    "pause": "START",
+    "confirm": "A",
+    "back": "B"
+  },
+  "scaling": {
+    "steering": 1.0,
+    "throttle": 1.0,
+    "brake": 1.0
+  }
+}
