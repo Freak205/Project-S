@@ -45,6 +45,8 @@ def draw_hud(
     *,
     preview_only: bool,
     profile_name: str = "Generic Xbox Racing",
+    camera_index: int = 0,
+    reconnect_count: int = 0,
 ) -> None:
     import cv2
 
@@ -78,13 +80,22 @@ def draw_hud(
         status_color,
         2,
     )
+    tracking_confidence = min((hand.confidence for hand in hands), default=0.0)
+    diagnostic_color = (
+        COLOR_TEXT
+        if len(hands) == 2 and tracking_confidence >= 0.65 and fps >= 20.0
+        else COLOR_WARN
+    )
     cv2.putText(
         frame,
-        f"FPS {fps:4.0f}",
-        (width - 100, 30),
+        (
+            f"FPS {fps:3.0f} | CAM {camera_index} | "
+            f"TRACK {tracking_confidence * 100:2.0f}% | R {reconnect_count}"
+        ),
+        (max(18, width - 315), 58),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.52,
-        COLOR_TEXT,
+        0.40,
+        diagnostic_color,
         1,
     )
 

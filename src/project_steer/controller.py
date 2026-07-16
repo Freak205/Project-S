@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from statistics import median, pstdev
 
+from .calibration import CalibrationSnapshot
 from .config import AppConfig
 from .geometry import (
     apply_dead_zone,
@@ -24,6 +25,7 @@ class GestureDriveController:
     _steering: float = 0.0
     _throttle: float = 0.0
     _brake: float = 0.0
+    _calibration_hint: CalibrationSnapshot | None = None
 
     @property
     def calibrated(self) -> bool:
@@ -34,7 +36,15 @@ class GestureDriveController:
         self.neutral_midpoint_y = None
         self._angle_samples.clear()
         self._midpoint_samples.clear()
+        self._calibration_hint = None
         self._reset_smoothing()
+
+    def set_calibration_hint(self, snapshot: CalibrationSnapshot | None) -> None:
+        if self.calibrated:
+            raise RuntimeError("Cannot apply a calibration hint while controls are active")
+        self._calibration_hint = snapshot
+        self._angle_samples.clear()
+        self._midpoint_samples.clear()
 
     def release(self, message: str = "Controls released") -> ControlFrame:
         self._reset_smoothing()
@@ -85,16 +95,22 @@ class GestureDriveController:
         )
         throttle_target = 0.0 if brake_active else max(0.0, pedal)
 
-        self._steering = self._ema(
-            self._steering, steering_target, self.config.steering_smoothing
+        self._steering = self._adaptive_ema(
+            self._steering,
+            steering_target,
+            self.config.steering_smoothing,
+            self.config.steering_response_boost,
         )
         if brake_active:
             # Braking has priority over acceleration and must respond immediately.
             self._throttle = 0.0
             self._brake = 1.0
         else:
-            self._throttle = self._ema(
-                self._throttle, throttle_target, self.config.pedal_smoothing
+            self._throttle = self._adaptive_ema(
+                self._throttle,
+                throttle_target,
+                self.config.pedal_smoothing,
+                self.config.pedal_response_boost,
             )
             self._brake = 0.0
 
@@ -117,7 +133,12 @@ class GestureDriveController:
     def _calibrate(self, angle: float, midpoint_y: float) -> ControlFrame:
         self._angle_samples.append(angle)
         self._midpoint_samples.append(midpoint_y)
-        required = max(1, self.config.calibration_frames)
+        required = max(
+            1,
+            self.config.calibration_validation_frames
+            if self._calibration_hint is not None
+            else self.config.calibration_frames,
+        )
         progress = min(1.0, len(self._angle_samples) / required)
 
         if len(self._angle_samples) >= required:
@@ -135,14 +156,46 @@ class GestureDriveController:
                     message="Hold steadier - calibration motion detected",
                     calibration_progress=len(self._angle_samples) / required,
                 )
-            self.neutral_angle_deg = median(self._angle_samples)
-            self.neutral_midpoint_y = median(self._midpoint_samples)
+            neutral_angle_deg = median(self._angle_samples)
+            neutral_midpoint_y = median(self._midpoint_samples)
+            restored = self._calibration_hint is not None
+            if self._calibration_hint is not None:
+                angle_delta = abs(
+                    signed_angle_difference_deg(
+                        neutral_angle_deg,
+                        self._calibration_hint.neutral_angle_deg,
+                    )
+                )
+                vertical_delta = abs(
+                    neutral_midpoint_y - self._calibration_hint.neutral_midpoint_y
+                )
+                if (
+                    angle_delta > self.config.calibration_hint_max_angle_delta_deg
+                    or vertical_delta > self.config.calibration_hint_max_vertical_delta
+                ):
+                    self._calibration_hint = None
+                    return ControlFrame.neutral(
+                        status=DriveStatus.CALIBRATING,
+                        message="Saved pose changed - continue holding for fresh calibration",
+                        calibration_progress=min(
+                            1.0,
+                            len(self._angle_samples)
+                            / max(1, self.config.calibration_frames),
+                        ),
+                    )
+            self.neutral_angle_deg = neutral_angle_deg
+            self.neutral_midpoint_y = neutral_midpoint_y
             self._angle_samples.clear()
             self._midpoint_samples.clear()
+            self._calibration_hint = None
             self._reset_smoothing()
             return ControlFrame.neutral(
                 status=DriveStatus.ACTIVE,
-                message="Calibrated - keep both hands closed",
+                message=(
+                    "Fast calibration verified - keep both hands closed"
+                    if restored
+                    else "Calibrated - keep both hands closed"
+                ),
                 calibration_progress=1.0,
             )
 
@@ -158,6 +211,13 @@ class GestureDriveController:
         self._brake = 0.0
 
     @staticmethod
-    def _ema(previous: float, target: float, alpha: float) -> float:
-        alpha = min(1.0, max(0.0, alpha))
+    def _adaptive_ema(
+        previous: float,
+        target: float,
+        base_alpha: float,
+        response_boost: float,
+    ) -> float:
+        base_alpha = min(1.0, max(0.0, base_alpha))
+        response_boost = min(1.0, max(0.0, response_boost))
+        alpha = min(1.0, base_alpha + abs(target - previous) * response_boost)
         return previous + alpha * (target - previous)

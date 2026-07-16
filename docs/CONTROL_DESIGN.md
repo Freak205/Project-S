@@ -38,6 +38,9 @@ is retained for diagnostics but never controls steering geometry.
 The calibrated angle is subtracted with wrapped-angle arithmetic. A configurable
 dead zone removes neutral jitter, the remaining range is normalized to `[-1, 1]`,
 and an exponential moving average controls noise without a long frame history.
+The smoothing alpha is adaptive: the configured base alpha handles small movement,
+while a bounded response boost increases alpha as the target moves farther from the
+current output. This improves rapid turn-in without sacrificing neutral stability.
 
 ## Pedals
 
@@ -84,3 +87,23 @@ Calibration collects a window of neutral angle and vertical-position samples. It
 accepts them only when angular and vertical standard deviation remain under configured
 limits. If the hands move too much, it keeps a small tail of samples and asks the user
 to hold steadier instead of committing a noisy neutral point.
+
+Successful calibration is saved per game profile, camera index, and mirror setting in
+the current Windows user's application-data directory. A saved value is only a hint:
+the next launch compares it with a short stable live sample. A mismatch automatically
+falls back to the full calibration window, and a two-V-sign recalibration clears the
+stored hint.
+
+## Camera recovery
+
+Camera opening verifies that a real frame can be read, not merely that the device
+handle opened. The preferred index is attempted first and other configured indexes
+are scanned as fallbacks. Repeated frame failures neutralize the virtual controller,
+close the failed device, attempt a bounded reconnect, reset interaction state, and
+require calibration before output resumes.
+
+## Recording diagnostics
+
+The offline analyzer reuses the production tracker, controller, interaction engine,
+and game profiles. It records only state transitions and aggregate control metrics in
+JSON. Images and raw landmark coordinates are intentionally excluded from reports.

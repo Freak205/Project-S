@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
-import platform
 import time
 from dataclasses import replace
 from pathlib import Path
 
+from .calibration import CalibrationStore
+from .camera import CameraSession, open_camera
 from .config import AppConfig
 from .controller import GestureDriveController
 from .gamepad import PreviewOnlyGamepad, VirtualXboxGamepad
@@ -39,6 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Path to a Project Steer JSON game profile",
     )
+    parser.add_argument(
+        "--fresh-calibration",
+        action="store_true",
+        help="Ignore any saved fast-calibration hint for this run",
+    )
     return parser
 
 
@@ -47,6 +53,7 @@ def run(
     *,
     preview_only: bool = False,
     profile: GameProfile | None = None,
+    fresh_calibration: bool = False,
 ) -> int:
     try:
         import cv2
@@ -62,22 +69,30 @@ def run(
     config = profile.apply_to_config(config)
     controller = GestureDriveController(config)
     interaction = GestureInteractionEngine(controller, config, profile)
+    calibration_store = CalibrationStore()
     output = PreviewOnlyGamepad() if preview_only else VirtualXboxGamepad()
     tracker = None
-    capture = None
+    camera_session: CameraSession | None = None
     frame_failures = 0
+    reconnect_count = 0
     fps = 0.0
     previous_frame_time = time.monotonic()
     started_at = previous_frame_time
 
     try:
         tracker = HandTracker(config, model_path)
-        capture = _open_camera(cv2, config)
+        camera_session = open_camera(cv2, config)
+        if not fresh_calibration:
+            hint = calibration_store.load(
+                profile.name, camera_session.index, config.mirror_camera
+            )
+            controller.set_calibration_hint(hint)
         cv2.namedWindow(WINDOW_NAME, cv2.WINDOW_NORMAL)
         cv2.resizeWindow(WINDOW_NAME, config.frame_width, config.frame_height)
 
         print("Project Steer is ready.")
         print(f"Game profile: {profile.name}")
+        print(f"Camera: {camera_session.index} ({camera_session.backend})")
         print("Hold two closed hands level to calibrate.")
         print("Move the wheel up to accelerate; open both palms toward the camera to brake.")
         print("Raise either thumb while keeping the other fingers closed to activate nitro.")
@@ -86,12 +101,24 @@ def run(
         print("Keep both V signs raised for 3 seconds to exit.")
 
         while True:
-            ok, frame = capture.read()
+            ok, frame = camera_session.capture.read()
             if not ok or frame is None:
                 output.neutral()
                 frame_failures += 1
-                if frame_failures >= config.max_camera_failures:
-                    raise RuntimeError("Camera stopped returning frames; controls were released.")
+                if frame_failures >= config.camera_reconnect_after_failures:
+                    camera_session, reconnect_count = _recover_camera(
+                        cv2,
+                        config,
+                        camera_session,
+                        reconnect_count,
+                    )
+                    controller.reset_calibration()
+                    hint = calibration_store.load(
+                        profile.name, camera_session.index, config.mirror_camera
+                    )
+                    controller.set_calibration_hint(hint)
+                    interaction = GestureInteractionEngine(controller, config, profile)
+                    frame_failures = 0
                 time.sleep(0.01)
                 continue
             frame_failures = 0
@@ -102,8 +129,22 @@ def run(
             now = time.monotonic()
             timestamp_ms = int((now - started_at) * 1000.0)
             hands = tracker.process(frame, timestamp_ms)
+            was_calibrated = controller.calibrated
             interaction_result = interaction.update(hands, now)
             controls = interaction_result.controls
+            if not was_calibrated and controller.calibrated:
+                _save_calibration(
+                    calibration_store,
+                    profile.name,
+                    camera_session.index,
+                    config.mirror_camera,
+                    controller,
+                )
+            elif was_calibrated and not controller.calibrated:
+                _delete_calibration(
+                    calibration_store,
+                    profile.name, camera_session.index, config.mirror_camera
+                )
             output.apply(controls)
             if interaction_result.request_exit:
                 output.neutral()
@@ -121,6 +162,8 @@ def run(
                 fps,
                 preview_only=preview_only,
                 profile_name=profile.name,
+                camera_index=camera_session.index,
+                reconnect_count=reconnect_count,
             )
             cv2.imshow(WINDOW_NAME, frame)
             cv2.waitKey(1)  # Pumps window events; keyboard input is intentionally ignored.
@@ -135,31 +178,69 @@ def run(
         output.close()
         if tracker is not None:
             tracker.close()
-        if capture is not None:
-            capture.release()
+        if camera_session is not None:
+            camera_session.release()
         cv2.destroyAllWindows()
 
 
-def _open_camera(cv2, config: AppConfig):
-    backends: list[int | None] = []
-    if platform.system() == "Windows":
-        backends.append(cv2.CAP_DSHOW)
-    backends.append(None)
+def _recover_camera(
+    cv2,
+    config: AppConfig,
+    current: CameraSession,
+    reconnect_count: int,
+) -> tuple[CameraSession, int]:
+    current_index = current.index
+    current.release()
+    last_error: RuntimeError | None = None
+    while reconnect_count < config.max_camera_reconnects:
+        reconnect_count += 1
+        try:
+            session = open_camera(cv2, config, preferred_index=current_index)
+            print(
+                f"[Project Steer] Camera recovered on index {session.index} "
+                f"({session.backend}); recalibration required."
+            )
+            return session, reconnect_count
+        except RuntimeError as exc:
+            last_error = exc
+            time.sleep(0.25)
+    raise RuntimeError(
+        "Camera recovery failed; all controller inputs were released. "
+        f"Last error: {last_error}"
+    )
 
-    for backend in backends:
-        capture = (
-            cv2.VideoCapture(config.camera_index, backend)
-            if backend is not None
-            else cv2.VideoCapture(config.camera_index)
+
+def _save_calibration(
+    store: CalibrationStore,
+    profile_name: str,
+    camera_index: int,
+    mirror_camera: bool,
+    controller: GestureDriveController,
+) -> None:
+    if controller.neutral_angle_deg is None or controller.neutral_midpoint_y is None:
+        return
+    try:
+        store.save(
+            profile_name,
+            camera_index,
+            mirror_camera,
+            controller.neutral_angle_deg,
+            controller.neutral_midpoint_y,
         )
-        if capture.isOpened():
-            capture.set(cv2.CAP_PROP_FRAME_WIDTH, config.frame_width)
-            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, config.frame_height)
-            capture.set(cv2.CAP_PROP_FPS, config.target_fps)
-            capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-            return capture
-        capture.release()
-    raise RuntimeError(f"Could not open webcam index {config.camera_index}")
+    except OSError as exc:
+        print(f"[Project Steer] Could not save calibration hint: {exc}")
+
+
+def _delete_calibration(
+    store: CalibrationStore,
+    profile_name: str,
+    camera_index: int,
+    mirror_camera: bool,
+) -> None:
+    try:
+        store.delete(profile_name, camera_index, mirror_camera)
+    except OSError as exc:
+        print(f"[Project Steer] Could not clear calibration hint: {exc}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -181,7 +262,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[Project Steer] {exc}")
             return 1
     try:
-        return run(config, preview_only=args.preview_only, profile=profile)
+        return run(
+            config,
+            preview_only=args.preview_only,
+            profile=profile,
+            fresh_calibration=args.fresh_calibration,
+        )
     except (FileNotFoundError, RuntimeError) as exc:
         print(f"[Project Steer] {exc}")
         return 1

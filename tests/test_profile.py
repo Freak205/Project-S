@@ -20,6 +20,7 @@ def test_profile_loads_button_mapping_and_scaling() -> None:
                         "steering_dead_zone_deg": 3.0,
                         "steering_full_scale_deg": 20.0,
                         "steering_smoothing": 0.7,
+                        "steering_response_boost": 0.3,
                     },
                 }
             ),
@@ -35,3 +36,4 @@ def test_profile_loads_button_mapping_and_scaling() -> None:
     assert tuned.steering_dead_zone_deg == 3.0
     assert tuned.steering_full_scale_deg == 20.0
     assert tuned.steering_smoothing == 0.7
+    assert tuned.steering_response_boost == 0.3

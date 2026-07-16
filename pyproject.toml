@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "project-steer"
-version = "0.3.0"
+version = "0.4.0"
 description = "Webcam-only gesture driving through a virtual Xbox controller"
 readme = "README.md"
 requires-python = ">=3.10,<3.13"
@@ -22,6 +22,7 @@ dev = [
 [project.scripts]
 project-steer = "project_steer.app:main"
 project-steer-doctor = "project_steer.doctor:main"
+project-steer-analyze = "project_steer.analyze:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

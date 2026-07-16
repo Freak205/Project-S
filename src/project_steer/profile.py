@@ -21,9 +21,11 @@ class GameProfile:
     steering_dead_zone_deg: float | None = None
     steering_full_scale_deg: float | None = None
     steering_smoothing: float | None = None
+    steering_response_boost: float | None = None
     vertical_dead_zone: float | None = None
     vertical_full_scale: float | None = None
     pedal_smoothing: float | None = None
+    pedal_response_boost: float | None = None
 
     def __post_init__(self) -> None:
         if min(
@@ -34,7 +36,9 @@ class GameProfile:
             raise ValueError("Profile output multipliers must be positive")
         for name, value in (
             ("steering_smoothing", self.steering_smoothing),
+            ("steering_response_boost", self.steering_response_boost),
             ("pedal_smoothing", self.pedal_smoothing),
+            ("pedal_response_boost", self.pedal_response_boost),
         ):
             if value is not None and not 0.0 <= value <= 1.0:
                 raise ValueError(f"{name} must be between 0 and 1")
@@ -81,9 +85,11 @@ class GameProfile:
                 steering_dead_zone_deg=optional_float("steering_dead_zone_deg"),
                 steering_full_scale_deg=optional_float("steering_full_scale_deg"),
                 steering_smoothing=optional_float("steering_smoothing"),
+                steering_response_boost=optional_float("steering_response_boost"),
                 vertical_dead_zone=optional_float("vertical_dead_zone"),
                 vertical_full_scale=optional_float("vertical_full_scale"),
                 pedal_smoothing=optional_float("pedal_smoothing"),
+                pedal_response_boost=optional_float("pedal_response_boost"),
             )
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid values in game profile: {path}") from exc
@@ -95,9 +101,11 @@ class GameProfile:
                 ("steering_dead_zone_deg", self.steering_dead_zone_deg),
                 ("steering_full_scale_deg", self.steering_full_scale_deg),
                 ("steering_smoothing", self.steering_smoothing),
+                ("steering_response_boost", self.steering_response_boost),
                 ("vertical_dead_zone", self.vertical_dead_zone),
                 ("vertical_full_scale", self.vertical_full_scale),
                 ("pedal_smoothing", self.pedal_smoothing),
+                ("pedal_response_boost", self.pedal_response_boost),
             )
             if value is not None
         }

@@ -5,10 +5,11 @@ their hands as a virtual steering wheel; the application turns those gestures in
 an emulated Xbox 360 controller. No physical keyboard, mouse, steering wheel, or
 gamepad is required during gameplay.
 
-Version 0.3 provides two-hand calibration, analog steering and throttle,
-forward-open-palm braking,
-nitro, pause/resume, gesture-driven game menus, per-game profiles, a live HUD,
-virtual-controller output, and fail-safe neutralization.
+Version 0.4 provides two-hand calibration, analog steering and throttle,
+forward-open-palm braking, nitro, pause/resume, gesture-driven game menus,
+adaptive low-latency response, safely verified calibration persistence, automatic
+camera fallback/recovery, enhanced tracking diagnostics, offline recording analysis,
+per-game profiles, a live HUD, virtual-controller output, and fail-safe neutralization.
 
 ## Gesture controls
 
@@ -98,6 +99,13 @@ Rehearse every Asphalt gesture without sending any controller input:
 .\run-asphalt-preview.ps1
 ```
 
+Saved calibration is used only as a hint. Every launch still verifies a short live
+closed-grip sample before controls become active. Ignore the saved hint for one run:
+
+```powershell
+.\run-asphalt-preview.ps1 --fresh-calibration
+```
+
 Validate the installed model and temporary virtual controller at any time:
 
 ```powershell
@@ -106,6 +114,23 @@ Validate the installed model and temporary virtual controller at any time:
 
 Add `--camera 0` to the doctor command if you also want it to open the camera long
 enough to capture and validate one frame.
+
+Project Steer initially tries the requested camera and then scans other available
+indexes. If an active camera stops returning frames, controller output is neutralized
+before automatic reconnection and mandatory recalibration.
+
+## Analyze a recording
+
+Analyze gesture behavior from a recording without creating a virtual controller:
+
+```powershell
+.\analyze-recording.ps1 "C:\path\to\recording.mp4" `
+    --profile ".\profiles\asphalt_legends.json"
+```
+
+The generated `*.project-steer.json` report contains summary counts and a compact
+gesture/control state timeline. It deliberately stores no video frames or hand
+landmark coordinates.
 
 Open the game's controller settings and confirm that an Xbox 360 controller is
 detected. The default mapping is:
@@ -138,7 +163,8 @@ Steer preview. The HUD displays the same instructions while menu mode is active.
 Sensitivity and calibration constants are kept in `src/project_steer/config.py`.
 Game-specific button, response-curve, and scaling values are JSON files in `profiles/`.
 The Asphalt profile uses a 4-degree steering dead zone, reaches full steering at 22
-degrees, and uses faster steering/pedal smoothing for a strong low-latency response.
+degrees, and combines fast base smoothing with adaptive response boosts. Large turns
+and pedal changes react faster while small neutral-position jitter remains filtered.
 
 ## Safety behavior
 
@@ -153,6 +179,7 @@ The virtual controller is reset when:
 
 Camera read failures neutralize the controller before any retry. This prevents a
 steering direction or trigger from remaining held after webcam disconnection.
+Recovery attempts never reuse active control output and always require calibration.
 
 ## Tests
 
@@ -162,15 +189,16 @@ The control tests do not open the webcam or create a virtual controller:
 .\.venv\Scripts\python.exe -m pytest
 ```
 
-They cover mirrored-hand ordering, steering direction, dead zones, calibration,
-pedals, grip release, and lost-hand neutralization.
+They cover mirrored-hand ordering, steering direction, adaptive response, dead zones,
+saved-calibration validation, camera fallback, pedals, braking, menu interaction,
+recording timelines, profile loading, grip release, and lost-hand neutralization.
 
 ## Current scope and next milestones
 
-Version 0.3 focuses on complete webcam interaction for driving and controller menus.
-The next milestones are an in-app settings editor, more game profiles, trained custom
-gesture recognition, recording-based calibration tests, and packaged Windows
-distribution.
+Version 0.4 focuses on responsive, recoverable webcam interaction plus repeatable
+engineering diagnostics. The next major milestones are an in-app gesture-controlled
+settings editor, more game profiles, trained custom gesture recognition, and a signed
+packaged Windows distribution.
 
 Direct phone and console control are not part of the current Windows/XInput build.
 Online games may restrict synthetic or virtual controller input; their rules should

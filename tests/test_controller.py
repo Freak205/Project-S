@@ -1,3 +1,4 @@
+from project_steer.calibration import CalibrationSnapshot
 from project_steer.config import AppConfig
 from project_steer.controller import GestureDriveController
 from project_steer.models import DriveStatus, HandObservation, Point3D
@@ -106,3 +107,52 @@ def test_open_grip_immediately_neutralizes_controls() -> None:
 
     assert not result.active
     assert result.steering == 0.0
+
+
+def test_matching_saved_calibration_uses_short_live_verification() -> None:
+    config = AppConfig(
+        calibration_frames=4,
+        calibration_validation_frames=2,
+        calibration_max_angle_std_deg=2.0,
+        calibration_max_vertical_std=0.02,
+    )
+    subject = GestureDriveController(config)
+    subject.set_calibration_hint(CalibrationSnapshot(0.0, 0.5, "now"))
+    hands = (make_hand(0.3, 0.5), make_hand(0.7, 0.5))
+
+    subject.update(hands)
+    result = subject.update(hands)
+
+    assert subject.calibrated
+    assert "Fast calibration verified" in result.message
+
+
+def test_mismatched_saved_calibration_falls_back_to_full_calibration() -> None:
+    config = AppConfig(
+        calibration_frames=4,
+        calibration_validation_frames=2,
+        calibration_max_angle_std_deg=2.0,
+        calibration_max_vertical_std=0.02,
+        calibration_hint_max_vertical_delta=0.03,
+    )
+    subject = GestureDriveController(config)
+    subject.set_calibration_hint(CalibrationSnapshot(0.0, 0.2, "now"))
+    hands = (make_hand(0.3, 0.5), make_hand(0.7, 0.5))
+
+    subject.update(hands)
+    mismatch = subject.update(hands)
+
+    assert not subject.calibrated
+    assert "Saved pose changed" in mismatch.message
+
+    subject.update(hands)
+    subject.update(hands)
+    assert subject.calibrated
+
+
+def test_adaptive_smoothing_reacts_faster_to_large_changes() -> None:
+    large = GestureDriveController._adaptive_ema(0.0, 1.0, 0.2, 0.6)
+    small = GestureDriveController._adaptive_ema(0.0, 0.1, 0.2, 0.6)
+
+    assert large == 0.8
+    assert small < 0.03

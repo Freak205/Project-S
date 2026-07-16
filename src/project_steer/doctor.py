@@ -5,6 +5,7 @@ import platform
 import sys
 from pathlib import Path
 
+from .camera import open_camera
 from .config import AppConfig
 from .gamepad import VirtualXboxGamepad
 from .profile import GameProfile
@@ -70,15 +71,18 @@ def main(argv: list[str] | None = None) -> int:
             failures.append(f"Virtual Xbox controller failed: {exc}")
 
     if args.camera is not None and cv2 is not None:
-        capture = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
+        session = None
         try:
-            ok, frame = capture.read() if capture.isOpened() else (False, None)
-            if not ok or frame is None:
-                failures.append(f"Webcam index {args.camera} did not return a frame")
-            else:
-                print(f"  Webcam {args.camera}: OK ({frame.shape[1]}x{frame.shape[0]})")
+            session = open_camera(
+                cv2,
+                AppConfig(camera_index=args.camera, camera_scan_limit=0),
+            )
+            print(f"  Webcam {args.camera}: OK ({session.backend})")
+        except RuntimeError as exc:
+            failures.append(str(exc))
         finally:
-            capture.release()
+            if session is not None:
+                session.release()
 
     if failures:
         print("\nFAILED")
